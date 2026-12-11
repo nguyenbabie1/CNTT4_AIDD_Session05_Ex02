@@ -1,0 +1,60 @@
+# Bằng chứng SAU KHI SỬA (kiểm chứng đủ 3 quy tắc + migration + build)
+
+## 1. Kiểm tra frontend build — `npm run build`
+> vite build
+vite v7.1.5 building for production...
+✓ 31 modules transformed.
+dist/index.html                   0.41 kB │ gzip:  0.29 kB
+dist/assets/index-Cmj0ew6L.css    3.21 kB │ gzip:  0.98 kB
+dist/assets/index-1h09A93i.js   192.81 kB │ gzip: 60.78 kB
+✓ built in 3.57s
+
+## 2. Kiểm tra tự động bổ sung cột `cancelled_at` trên `data.db` cũ — `npm run show:bookings`
+┌─────────┬────┬─────────┬───────┬──────────────────┬──────────────┬────────────┬──────────┬──────────────┐
+│ (index) │ id │ room_id │ owner │ title            │ date         │ start_time │ end_time │ cancelled_at │
+├─────────┼────┼─────────┼───────┼──────────────────┼──────────────┼────────────┼──────────┼──────────────┤
+│ 0       │ 2  │ 3       │ 'Nam' │ 'Demo cho khách' │ '2026-12-15' │ '14:00'    │ '15:30'  │ null         │
+│ 1       │ 3  │ 2       │ 'Hà'  │ 'Phỏng vấn'      │ '2026-12-14' │ '13:30'    │ '14:30'  │ null         │
+└─────────┴────┴─────────┴───────┴──────────────────┴──────────────┴────────────┴──────────┴──────────────┘
+
+## 3. Kiểm chứng API đủ 3 quy tắc nghiệp vụ
+1) GET /api/bookings (trước khi hủy):
+   [{"id":3,"roomId":2,"roomName":"Phòng Trúc","owner":"Hà","title":"Phỏng vấn","date":"2026-12-14","startTime":"13:30","endTime":"14:30"},{"id":2,"roomId":3,"roomName":"Phòng Mai","owner":"Nam","title":"Demo cho khách","date":"2026-12-15","startTime":"14:00","endTime":"15:30"}]
+
+2) Thử gọi endpoint cũ DELETE /api/bookings/2:
+   HTTP 404 (đã loại bỏ xóa cứng)
+
+3) Gọi đúng endpoint PATCH /api/bookings/2/cancel (Quy tắc 1 & 2):
+   HTTP 200 => {"ok":true}
+
+4) Thử hủy lại id = 2 lần 2 (PATCH /api/bookings/2/cancel):
+   HTTP 404 (không cập nhật lại lịch đã hủy)
+
+5) GET /api/bookings?owner=Nam (Quy tắc 3a — ẩn lịch đã hủy):
+   [] (không còn lịch id = 2)
+
+6) GET /api/bookings (không có ?owner= — ẩn lịch đã hủy):
+   [{"id":3,"roomId":2,"roomName":"Phòng Trúc","owner":"Hà","title":"Phỏng vấn","date":"2026-12-14","startTime":"13:30","endTime":"14:30"}]
+
+7) POST /api/bookings đặt lại đúng phòng & khung giờ vừa hủy (roomId=3, 2026-12-15, 14:00-15:30) (Quy tắc 3b):
+   HTTP 201 => {"ok":true}
+
+8) POST /api/bookings trùng khung giờ đang hoạt động (roomId=3, 2026-12-15, 14:00-15:30):
+   HTTP 409 (chặn trùng đúng với lịch đang hoạt động)
+
+9) GET /api/bookings?owner=Nam (sau khi đặt lại):
+   [{"id":4,"roomId":3,"roomName":"Phòng Mai","owner":"Nam","title":"Demo cho khach (dat lai)","date":"2026-12-15","startTime":"14:00","endTime":"15:30"}]
+
+## 4. Dữ liệu cuối cùng trong SQLite — `npm run show:bookings`
+┌─────────┬────┬─────────┬───────┬────────────────────────────┬──────────────┬────────────┬──────────┬────────────────────────────┐
+│ (index) │ id │ room_id │ owner │ title                      │ date         │ start_time │ end_time │ cancelled_at               │
+├─────────┼────┼─────────┼───────┼────────────────────────────┼──────────────┼────────────┼──────────┼────────────────────────────┤
+│ 0       │ 2  │ 3       │ 'Nam' │ 'Demo cho khách'           │ '2026-12-15' │ '14:00'    │ '15:30'  │ '2026-12-11T08:50:34.822Z' │
+│ 1       │ 3  │ 2       │ 'Hà'  │ 'Phỏng vấn'                │ '2026-12-14' │ '13:30'    │ '14:30'  │ null                       │
+│ 2       │ 4  │ 3       │ 'Nam' │ 'Demo cho khach (dat lai)' │ '2026-12-15' │ '14:00'    │ '15:30'  │ null                       │
+└─────────┴────┴─────────┴───────┴────────────────────────────┴──────────────┴────────────┴──────────┴────────────────────────────┘
+
+Kết luận: Đạt đủ 3 quy tắc nghiệp vụ:
+- [PASS] Hủy lịch không xóa dòng cũ, ghi timestamp ISO-8601 vào `cancelled_at` (id = 2 vẫn còn nguyên với `cancelled_at = '2026-12-11T08:50:34.822Z'`).
+- [PASS] API hủy là `PATCH /api/bookings/:id/cancel` (và loại bỏ `DELETE /api/bookings/:id`).
+- [PASS] Lịch đã hủy không hiện trong danh sách `GET /api/bookings` và khung giờ đó đặt lại được (id = 4 tạo thành công với `201`).

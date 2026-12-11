@@ -19,6 +19,8 @@ const BOOKING_SELECT = `
   JOIN rooms r ON r.id = b.room_id
 `;
 
+const PORT = Number(process.env.PORT) || 5191;
+
 createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (request.method === 'GET' && url.pathname === '/api/rooms') {
@@ -26,9 +28,9 @@ createServer(async (request, response) => {
   }
   if (request.method === 'GET' && url.pathname === '/api/bookings') {
     const owner = url.searchParams.get('owner');
-    const baseQuery = `${BOOKING_SELECT}`;
+    const baseQuery = `${BOOKING_SELECT} WHERE b.cancelled_at IS NULL`;
     const rows = owner
-      ? db.prepare(`${baseQuery} WHERE b.owner = ? ORDER BY b.date ASC, b.start_time ASC`).all(owner)
+      ? db.prepare(`${baseQuery} AND b.owner = ? ORDER BY b.date ASC, b.start_time ASC`).all(owner)
       : db.prepare(`${baseQuery} ORDER BY b.date ASC, b.start_time ASC`).all();
     return send(response, 200, rows);
   }
@@ -44,7 +46,7 @@ createServer(async (request, response) => {
       return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
     }
     const clash = db
-      .prepare('SELECT id FROM bookings WHERE room_id = ? AND date = ? AND start_time < ? AND end_time > ?')
+      .prepare('SELECT id FROM bookings WHERE room_id = ? AND date = ? AND cancelled_at IS NULL AND start_time < ? AND end_time > ?')
       .get(roomId, date, endTime, startTime);
     if (clash) return send(response, 409, {error: 'Phòng đã có người đặt trong giờ này'});
     db.prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)').run(
@@ -52,11 +54,14 @@ createServer(async (request, response) => {
     );
     return send(response, 201, {ok: true});
   }
-  const deleteMatch = url.pathname.match(/^\/api\/bookings\/(\d+)$/);
-  if (request.method === 'DELETE' && deleteMatch) {
-    const result = db.prepare('DELETE FROM bookings WHERE id = ?').run(Number(deleteMatch[1]));
+  const cancelMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/cancel$/);
+  if (request.method === 'PATCH' && cancelMatch) {
+    const id = Number(cancelMatch[1]);
+    const result = db
+      .prepare('UPDATE bookings SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL')
+      .run(new Date().toISOString(), id);
     if (result.changes === 0) return send(response, 404, {error: 'Không tìm thấy'});
     return send(response, 200, {ok: true});
   }
   return send(response, 404, {error: 'Không tìm thấy'});
-}).listen(5191, () => console.log('API: http://localhost:5191'));
+}).listen(PORT, () => console.log(`API: http://localhost:${PORT}`));
